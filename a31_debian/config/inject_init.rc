@@ -1,0 +1,6 @@
+# NOTE AdrGos: This code below must be injected into the init.rc
+service  preinstall  /system/bin/busybox  sh  /system/bin/preinstall.sh
+  user root
+  group root
+  disabled
+  oneshot

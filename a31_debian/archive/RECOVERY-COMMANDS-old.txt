@@ -1,0 +1,15 @@
+A31 Debian desktop recovery quick reference
+============================================
+
+On the PC:
+  adb devices
+  adb root
+  adb wait-for-device
+  adb push ~/Downloads/layerfix /data/local/tmp/layerfix
+  adb shell 'chmod 755 /data/local/tmp/layerfix'
+  adb shell 'stop bootanim; stop zygote; stop surfaceflinger; sleep 2'
+  adb shell '/data/local/tmp/layerfix'       # inspect only
+  adb shell '/data/local/tmp/layerfix set'   # restore visible layer
+
+Then, only if not already running, start Xorg and XFCE using the commands
+in README.md. Do not reboot or configure automatic startup yet.

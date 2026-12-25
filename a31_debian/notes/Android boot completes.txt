@@ -1,0 +1,17 @@
+Android boot completes
+        |
+   preinstall.sh
+        |
+   debian-boot
+        |
+   Mount Debian image
+        |
+   Prepare /proc, /sys and /dev
+        |
+   wifi-handover.sh
+        |
+   Wait for Wi-Fi + DHCP
+        |
+   Start Dropbear SSH
+        |
+   Start Xorg + XFCE

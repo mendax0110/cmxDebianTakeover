@@ -1,0 +1,153 @@
+#!/system/bin/sh
+
+BB=/system/bin/busybox
+D=/mnt/debian
+IMG=/mnt/nandj/debian.img
+LOG=/data/local/tmp/debian-boot.log
+LOCK=/data/local/tmp/debian-boot.lock
+
+exec >>"$LOG" 2>&1
+echo
+echo "=== Debian startup: $(date) ==="
+
+mkdir "$LOCK" 2>/dev/null || {
+    echo "Startup already running or lock exists."
+    exit 0
+}
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+
+# Wait for the storage partition.
+i=0
+while [ ! -f "$IMG" ] && [ "$i" -lt 60 ]; do
+    mkdir -p /mnt/nandj
+    $BB mount -t vfat /dev/block/nandj /mnt/nandj 2>/dev/null
+    sleep 2
+    i=$((i + 1))
+done
+
+[ -f "$IMG" ] || {
+    echo "ERROR: Debian image not found."
+    exit 1
+}
+
+mkdir -p "$D"
+
+# Mount Debian image if necessary.
+if ! grep -q " $D " /proc/mounts; then
+    LOOP=$($BB losetup -f) || exit 1
+    [ -n "$LOOP" ] || exit 1
+
+    if [ ! -e "$LOOP" ]; then
+        LOOP="/dev/block/${LOOP##*/}"
+    fi
+
+    [ -b "$LOOP" ] || {
+        echo "ERROR: Loop device unavailable: $LOOP"
+        exit 1
+    }
+
+    $BB losetup "$LOOP" "$IMG" || exit 1
+    $BB mount -t ext4 "$LOOP" "$D" || exit 1
+fi
+
+# Mount proc and sys if not already mounted.
+mkdir -p "$D/proc" "$D/sys"
+
+grep -q " $D/proc " /proc/mounts ||
+    $BB mount -t proc proc "$D/proc" || exit 1
+
+grep -q " $D/sys " /proc/mounts ||
+    $BB mount -t sysfs sysfs "$D/sys" || exit 1
+
+# Ensure Debian sees Android's real /dev, not a separate tmpfs.
+mkdir -p "$D/dev" "$D/dev/pts"
+
+ANDROID_DEV_MM=$(awk '$5 == "/dev" {print $3; exit}' /proc/self/mountinfo)
+DEBIAN_DEV_MM=$(awk '$5 == "/mnt/debian/dev" {print $3; exit}' /proc/self/mountinfo)
+
+if [ -z "$ANDROID_DEV_MM" ] || [ "$ANDROID_DEV_MM" != "$DEBIAN_DEV_MM" ]; then
+    echo "Correcting Debian /dev mount (Android: ${ANDROID_DEV_MM:-none}, Debian: ${DEBIAN_DEV_MM:-none})..."
+
+    if [ -n "$DEBIAN_DEV_MM" ]; then
+        $BB umount "$D/dev/pts" 2>/dev/null
+        $BB umount "$D/dev" || {
+            echo "ERROR: Could not unmount old Debian /dev."
+            exit 1
+        }
+    fi
+
+    $BB mount -o bind /dev "$D/dev" || {
+        echo "ERROR: Could not bind Android /dev."
+        exit 1
+    }
+else
+    echo "Debian /dev already shares Android's device mount."
+fi
+
+# Ensure devpts is mounted inside Debian.
+if ! grep -q " $D/dev/pts " /proc/mounts; then
+    $BB mount -t devpts devpts "$D/dev/pts" || exit 1
+fi
+
+# Verify required hardware nodes.
+[ -c "$D/dev/disp" ] || { echo "ERROR: display device missing"; exit 1; }
+[ -c "$D/dev/graphics/fb0" ] || { echo "ERROR: framebuffer missing"; exit 1; }
+[ -c "$D/dev/input/event4" ] || { echo "ERROR: touchscreen missing"; exit 1; }
+
+# Wi-Fi, DHCP and SSH. Desktop can still start if networking fails.
+echo "Starting Debian Wi-Fi handover and SSH..."
+/system/bin/sh /system/bin/wifi-handover.sh || \
+    echo "WARNING: Wi-Fi/SSH startup failed; continuing with local desktop."
+
+mkdir -p "$D/tmp/.X11-unix"
+chmod 1777 "$D/tmp" "$D/tmp/.X11-unix"
+
+# Avoid starting a duplicate X server.
+if [ -S "$D/tmp/.X11-unix/X0" ] && pidof Xorg >/dev/null 2>&1; then
+    echo "Xorg already running; no action taken."
+    exit 0
+fi
+
+echo "Stopping Android display services..."
+stop bootanim 2>/dev/null
+stop zygote 2>/dev/null
+stop surfaceflinger 2>/dev/null
+stop media 2>/dev/null
+stop drm 2>/dev/null
+sleep 3
+
+echo "Applying Allwinner display fix..."
+/system/bin/layerfix set || {
+    echo "ERROR: layerfix failed."
+    exit 1
+}
+
+rm -f "$D/tmp/.X0-lock" "$D/tmp/.X11-unix/X0"
+
+echo "Starting Xorg..."
+$BB chroot "$D" /usr/lib/xorg/Xorg :0 vt1 \
+    -novtswitch -keeptty -nolisten tcp -ac -noreset \
+    -logfile /tmp/Xorg.0.log \
+    >/data/local/tmp/xorg.out 2>&1 &
+
+i=0
+while [ ! -S "$D/tmp/.X11-unix/X0" ] && [ "$i" -lt 30 ]; do
+    sleep 1
+    i=$((i + 1))
+done
+
+[ -S "$D/tmp/.X11-unix/X0" ] && pidof Xorg >/dev/null 2>&1 || {
+    echo "ERROR: Xorg did not start correctly."
+    exit 1
+}
+
+echo "Starting XFCE..."
+$BB chroot "$D" /usr/bin/env -i \
+    HOME=/home/tab USER=tab LOGNAME=tab \
+    PATH=/usr/local/bin:/usr/bin:/bin LANG=C DISPLAY=:0 \
+    /usr/bin/su tab -c \
+    'exec dbus-launch --exit-with-session startxfce4' \
+    >/data/local/tmp/xfce.out 2>&1 &
+
+sleep 3
+echo "Desktop startup commands completed."
