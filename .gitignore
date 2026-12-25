@@ -1,8 +1,8 @@
 # Ignore Backups of rootfs
-a31_debian/rootfs
+rootfs/
 
 # Ignore binary
-a31_debian/final/layerfix
+final/layerfix
 
 # Ignore the old readme writeup
-a31_debian/archive/recovery-README-old.md
+archive/recovery-README-old.md
