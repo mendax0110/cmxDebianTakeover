@@ -9,3 +9,7 @@
 | `original-scripts/` | The build and screen-test scripts from the project |
 | `notes/` | Boot flow sketch |
 | `archive/` | Earlier scripts and recovery notes, not for installing |
+
+## Picture
+
+![Debian on CMX tablet](pictures/cmxdebian.jpeg)
